@@ -811,6 +811,34 @@ are unaffected. GC off signals that the table's files may be shared, so deleting
 safe. Iceberg's own expire and orphan actions refuse such tables, and the gate keeps every engine
 path consistent with that.
 
+**External-files detection and gate (#618).** A table can be registered on files Iceberg never
+wrote -- most often a Redshift `UNLOAD` or another external tool's output, added via
+`add_files` and left living in the table root rather than under `<location>/data/`. Nothing
+stops that other system from later replacing or removing the file, and Cryo's own orphan
+cleanup had no signal that it should leave such files alone.
+
+- **Detect** (`cryo/scanner/analyze.py::analyze_table`, `cryo/scanner/orphans.py::
+  is_external_data_file`). For every live data file, the scanner compares its `file_path`
+  against the table's own `<location>/data/` prefix, reusing `parse_s3_location`'s
+  bucket/data-prefix split and `_normalize_s3_path`'s scheme-equivalence handling (so an
+  `s3a://`-located table doesn't false-positive on an `s3://`-referenced file of its own).
+  Non-S3 locations are treated as unknown, never as external. Counts land in
+  `TableStats.raw`: `has_external_files` (bool), `external_files_count`, `external_files_bytes`.
+- **Warn** (`TableStatsRead` computed fields of the same three names; Overview tab in
+  `web/src/components/table-detail/OverviewTab.tsx`). The table page shows a warning banner
+  with the count and size when `has_external_files` is true.
+- **Orphan cleanup guard** (`cryo/planner/execution.py::gate_orphan_removal_on_external_files`,
+  applied in `build_execution_plan` beside `gate_gc_disabled`). `remove_orphan_files` is
+  dropped from the plan, with a note, whenever `has_external_files` is set -- same reasoning
+  as `gate_orphan_removal_on_shared_location`: the engine's procedure lists the whole table
+  root with no narrower prefix, so a file outside `data/` looks exactly like an orphan and
+  gets deleted. `optimize`, `optimize_manifests`, and `expire_snapshots` are unaffected; they
+  operate through table metadata and never delete a file another job placed outside `data/`.
+
+Relocating such files into the table's own `data/` folder on compaction (so it stops depending
+on them at all) is deliberately out of scope here -- proposed as a future opt-in, not a
+behavior change forced on every table with external files today.
+
 ---
 
 ## 7. Engines (write side) — `cryo/engines`

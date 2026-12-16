@@ -169,6 +169,59 @@ def test_analyze_table_supports_fake_manifest_objects() -> None:
     assert analysis.raw["partition_fields"][0]["transform"] == "day"
 
 
+def test_analyze_table_flags_data_files_outside_the_table_data_folder() -> None:
+    """#618: a file registered into the table root (not under data/) -- e.g. a Redshift
+    UNLOAD left in place and pointed to via add_files -- must be flagged, not silently
+    treated the same as Iceberg's own data/ files."""
+    scan_at = datetime(2026, 6, 30, tzinfo=UTC)
+    table = FakeTable(
+        files=[
+            FakeDataFile(
+                10 * MB,
+                10,
+                ("2026-06-29",),
+                file_path="s3://bucket/warehouse/t/0000_part_00.parquet",
+            ),
+            FakeDataFile(
+                20 * MB,
+                20,
+                ("2026-06-29",),
+                file_path="s3://bucket/warehouse/t/data/00001-0-abc.parquet",
+            ),
+        ],
+        snapshots=[FakeSnapshotMeta(scan_at - timedelta(days=1))],
+        location="s3://bucket/warehouse/t",
+    )
+
+    analysis = analyze_table(table, "demo", "events", scan_at=scan_at)
+
+    assert analysis.raw["has_external_files"] is True
+    assert analysis.raw["external_files_count"] == 1
+    assert analysis.raw["external_files_bytes"] == 10 * MB
+
+
+def test_analyze_table_does_not_flag_a_table_with_only_data_folder_files() -> None:
+    scan_at = datetime(2026, 6, 30, tzinfo=UTC)
+    table = FakeTable(
+        files=[
+            FakeDataFile(
+                20 * MB,
+                20,
+                ("2026-06-29",),
+                file_path="s3://bucket/warehouse/t/data/00001-0-abc.parquet",
+            ),
+        ],
+        snapshots=[FakeSnapshotMeta(scan_at - timedelta(days=1))],
+        location="s3://bucket/warehouse/t",
+    )
+
+    analysis = analyze_table(table, "demo", "events", scan_at=scan_at)
+
+    assert analysis.raw["has_external_files"] is False
+    assert analysis.raw["external_files_count"] == 0
+    assert analysis.raw["external_files_bytes"] == 0
+
+
 def test_analyze_table_retains_bounded_wair_file_bounds() -> None:
     scan_at = datetime(2026, 6, 30, tzinfo=UTC)
     table = FakeTable(
@@ -977,16 +1030,22 @@ class FakeMetadata:
     default_sort_order_id = 1
     sort_orders = [SimpleNamespace(order_id=1, fields=[SimpleNamespace(source_id=1)])]
 
-    def __init__(self, snapshots: list[FakeSnapshotMeta]) -> None:
+    def __init__(self, snapshots: list[FakeSnapshotMeta], location: str | None = None) -> None:
         self.snapshots = snapshots
+        self.location = location
 
 
 class FakeTable:
     io = object()
 
-    def __init__(self, files: list[FakeDataFile], snapshots: list[FakeSnapshotMeta]) -> None:
+    def __init__(
+        self,
+        files: list[FakeDataFile],
+        snapshots: list[FakeSnapshotMeta],
+        location: str | None = None,
+    ) -> None:
         self.files = files
-        self.metadata = FakeMetadata(snapshots)
+        self.metadata = FakeMetadata(snapshots, location=location)
 
     def spec(self) -> FakeSpec:
         return FakeSpec([FakePartitionField()])

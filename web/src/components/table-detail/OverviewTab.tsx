@@ -484,6 +484,15 @@ export const OverviewTab = (props: OverviewTabProps) => {
 
   const triggered = (tableSignals?.signals ?? []).filter((s) => s.triggered);
 
+  // #618: data files living outside this table's own data/ folder -- most often another
+  // job's output (e.g. a Redshift UNLOAD) registered into the table rather than written by
+  // Iceberg. remove_orphan_files is skipped for this table (see gate_orphan_removal_on_
+  // external_files) because the engine procedure lists the whole table root and would treat
+  // those files as unreferenced.
+  const hasExternalFiles = Boolean(statsRaw.has_external_files);
+  const externalFilesCount = typeof statsRaw.external_files_count === "number" ? statsRaw.external_files_count : 0;
+  const externalFilesBytes = typeof statsRaw.external_files_bytes === "number" ? statsRaw.external_files_bytes : 0;
+
   return (
     <div className="td-tab-content">
       <div className="td-overview-summary">
@@ -524,6 +533,14 @@ export const OverviewTab = (props: OverviewTabProps) => {
           {rowExists ? <Alert variant={alertVariant} title={verdict.message} className="w-full text-xs" /> : null}
         </aside>
       </div>
+
+      {hasExternalFiles ? (
+        <Alert
+          variant="warning"
+          title={`${externalFilesCount.toLocaleString()} file${externalFilesCount === 1 ? "" : "s"} (${formatBytesGb(externalFilesBytes)}) live outside this table's data folder and can be changed or deleted by another job. Cryo skips remove_orphan_files for this table to avoid deleting them.`}
+          className="w-full text-xs"
+        />
+      ) : null}
 
       <div style={{ marginBottom: 16 }} />
 

@@ -32,7 +32,7 @@ from cryo.scanner.cost import (
 )
 from cryo.scanner.health import compute_design_findings, compute_health_score
 from cryo.scanner.manifest_cache import CachedManifestEntry, ManifestSummaryCache
-from cryo.scanner.orphans import table_location
+from cryo.scanner.orphans import is_external_data_file, table_location
 from cryo.scanner.quality import (
     ColumnQualityAccumulator,
     _int_mapping,
@@ -253,6 +253,9 @@ def analyze_table(
     delete_size_bins = [0] * FILE_SIZE_BIN_COUNT
     unknown_file_sizes = 0
     file_formats: set[str] = set()
+    table_location_uri = table_location(table_obj)
+    external_files = 0
+    external_bytes = 0
     schema = _call_or_attr(table_obj, "schema", default=None)
     quality_accum = ColumnQualityAccumulator(schema)
     wair_file_samples: dict[str, dict[str, Any]] = {}
@@ -322,6 +325,12 @@ def analyze_table(
         if file_size < reduction_target_bytes:
             files_below_target += 1
             bytes_below_target += file_size
+        if table_location_uri is not None:
+            file_path_for_location = _attr(data_file, "file_path", None)
+            if isinstance(file_path_for_location, str) and file_path_for_location:
+                if is_external_data_file(file_path_for_location, table_location_uri):
+                    external_files += 1
+                    external_bytes += file_size
         quality_accum.add(data_file)
         if settings.scanner_wair_file_sample_size and wair_columns:
             sample = quality_accum.file_bound_sample(data_file, wair_columns)
@@ -540,7 +549,14 @@ def analyze_table(
         "files_under_8mib": health_small_files,
         "bytes_below_target": bytes_below_target,
         "reduction_target_bytes": reduction_target_bytes,
-        "location": table_location(table_obj),
+        "location": table_location_uri,
+        # #618: files registered on the table (e.g. via add_files) but living outside its own
+        # data/ prefix -- most often a Redshift UNLOAD or other external tool's output left in
+        # place rather than written by Iceberg. Flagged so the UI can warn, and so orphan
+        # cleanup (scan_orphans) can default to leaving them alone (see is_external_data_file).
+        "has_external_files": external_files > 0,
+        "external_files_count": external_files,
+        "external_files_bytes": external_bytes,
         "iceberg_properties": props["iceberg_properties"],
         "gc_enabled": props["gc_enabled"],
         "wair_file_sample": [wair_file_samples[path] for path in sorted(wair_file_samples)],

@@ -7,6 +7,7 @@ from cryo.config import Settings
 from cryo.db.models import TableCost
 from cryo.scanner.orphans import (
     carry_forward_orphans,
+    is_external_data_file,
     parse_s3_location,
     scan_orphans,
     should_run_orphan_scan,
@@ -96,6 +97,47 @@ def test_parse_s3_location_rejects_unrelated_schemes() -> None:
         bucket, prefix = parse_s3_location(location)
         assert bucket is None
         assert prefix == ""
+
+
+def test_is_external_data_file_true_for_a_file_in_the_table_root() -> None:
+    """#618: a Redshift UNLOAD file registered into the table root (not under data/) is
+    exactly the fragile pattern this flag exists to catch."""
+    assert is_external_data_file(
+        "s3://acme-lake-gold/gold/revenue/t/0000_part_00.parquet",
+        "s3://acme-lake-gold/gold/revenue/t",
+    )
+
+
+def test_is_external_data_file_false_for_a_file_under_data() -> None:
+    assert not is_external_data_file(
+        "s3://acme-lake-gold/gold/revenue/t/data/00001-0-abc.parquet",
+        "s3://acme-lake-gold/gold/revenue/t",
+    )
+
+
+def test_is_external_data_file_is_scheme_agnostic() -> None:
+    """A file referenced as s3:// against a table located at s3a:// is still "under data/" --
+    the same scheme-equivalence _normalize_s3_path already fixes for orphan-file comparison."""
+    assert not is_external_data_file(
+        "s3://acme-lake-gold/gold/revenue/t/data/00001-0-abc.parquet",
+        "s3a://acme-lake-gold/gold/revenue/t",
+    )
+
+
+def test_is_external_data_file_true_across_schemes_when_outside_data() -> None:
+    assert is_external_data_file(
+        "s3://acme-lake-gold/gold/revenue/t/0000_part_00.parquet",
+        "s3a://acme-lake-gold/gold/revenue/t",
+    )
+
+
+def test_is_external_data_file_unknown_for_unsupported_locations() -> None:
+    """Non-S3 locations can't be evaluated this way -- treat as "not external" (unknown),
+    not a false positive, same as parse_s3_location's own unsupported-location handling."""
+    assert not is_external_data_file(
+        "hdfs://namenode/warehouse/db/table/data/00001-0-abc.parquet",
+        "hdfs://namenode/warehouse/db/table",
+    )
 
 
 @patch("cryo.scanner.orphans.boto3.client")

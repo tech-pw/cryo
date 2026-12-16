@@ -97,6 +97,9 @@ def build_execution_plan(
         unverified=shared_location_unverified,
     )
     plan = gate_gc_disabled(plan, gc_disabled=gc_disabled_in_stats(stats))
+    plan = gate_orphan_removal_on_external_files(
+        plan, has_external_files=has_external_files_in_stats(stats)
+    )
     plan = gate_unapproved_operations(plan, approved=params.get("approved_operations") or ())
     plan = gate_spark_time_columns(plan, engine=destination.engine, stats=stats)
     plan = gate_engine_unsupported(plan, destination=destination)
@@ -389,6 +392,53 @@ def gate_orphan_removal_on_shared_location(
             *plan.notes,
             _SHARED_LOCATION_NOTE if has_shared_location else SHARED_LOCATION_UNVERIFIED_NOTE,
         ),
+    )
+
+
+_EXTERNAL_FILES_NOTE = (
+    "Skipped remove_orphan_files: this table has files outside its own data/ folder "
+    "(has_external_files), most likely another job's output registered into the table "
+    "rather than written by Iceberg. The engine's remove_orphan_files procedure lists the "
+    "whole table root and would treat those files as unreferenced and delete them (#618)."
+)
+
+
+def has_external_files_in_stats(stats: Mapping[str, Any]) -> bool:
+    """True when the scanner flagged data files living outside <location>/data/ (#618)."""
+    raw = stats.get("raw")
+    raw = raw if isinstance(raw, Mapping) else {}
+    return bool(raw.get("has_external_files", stats.get("has_external_files")))
+
+
+def gate_orphan_removal_on_external_files(
+    plan: MaintenancePlan,
+    *,
+    has_external_files: bool,
+) -> MaintenancePlan:
+    """Drop remove_orphan_files when the table has files outside its own data/ folder.
+
+    Same reasoning as gate_orphan_removal_on_shared_location: remove_orphan_files lists
+    everything under the table root via the engine's own procedure, which takes no narrower
+    prefix. A file placed there by another job (e.g. a Redshift UNLOAD registered into the
+    table with add_files) looks exactly like an orphan and gets deleted, breaking whatever
+    system still depends on it -- this is not hypothetical, see #618. The rest of the plan
+    still runs: optimize, expire_snapshots, and optimize_manifests all operate through table
+    metadata and never delete another job's files.
+    """
+    if not has_external_files:
+        return plan
+    if all(
+        operation.type is not OperationType.REMOVE_ORPHAN_FILES for operation in plan.operations
+    ):
+        return plan
+    return replace(
+        plan,
+        operations=tuple(
+            operation
+            for operation in plan.operations
+            if operation.type is not OperationType.REMOVE_ORPHAN_FILES
+        ),
+        notes=(*plan.notes, _EXTERNAL_FILES_NOTE),
     )
 
 
