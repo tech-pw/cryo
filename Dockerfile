@@ -1,5 +1,5 @@
 # Runs on the build host and cross-compiles: CGO is off, so GOARCH is all a target needs.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS cryo-engine-go-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS cryo-engine-go-builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 

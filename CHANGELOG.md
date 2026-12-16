@@ -9,6 +9,7 @@ All notable changes to Cryo will be documented in this file. The format is based
 ### Security
 - Web image: nginx upgraded to 1.30.7 from nginx.org's repo, after dropping the base image's exact-version pins (critical CVE-2026-113425, -121810, -123007, -123633; high -118899, -123634); no nginx-unprivileged tag has it yet.
 - Native engine built with Go 1.27.4 (was 1.27.3) for CVE-2026-97054 in the Go standard library's `net/http` `MaxBytesReader`.
+- Native engine built with Go 1.27.5 (was 1.27.4), and `golang.org/x/net` bumped to 0.64.0, for CVE-2026-97044 (Unicode-hostname ASCII conversion did not bound the result size) in both the stdlib and `golang.org/x/net`.
 
 ### Fixed
 - Home storage card: the 24-hour total is labelled Estimate when most of its bytes were priced from scan data, confirmed bytes read "confirmed by the next scan" instead of `scan_confirmed`, and the storage trend change compares only days measured on the same basis, so wider measurement coverage no longer shows as growth.
