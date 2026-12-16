@@ -152,6 +152,7 @@ def build_fixture_request(
                 "partition": partition,
                 "null_value_counts": {str(k): int(v) for k, v in nulls.items()},
                 "value_counts": {str(k): int(v) for k, v in vals.items()},
+                "file_path": data_file.file_path or "",
             }
         )
 

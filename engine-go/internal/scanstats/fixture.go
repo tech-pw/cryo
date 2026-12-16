@@ -31,6 +31,7 @@ func AggregateFromFixture(req *protocol.AggregateFixtureRequest) protocol.ScanSt
 
 	acc := newAccumulator(req.PartitionFields, opts)
 	acc.columnDefs = columns
+	acc.tableLocation = req.Location
 	for _, rec := range req.Records {
 		nulls := map[int]int64{}
 		vals := map[int]int64{}
@@ -53,6 +54,7 @@ func AggregateFromFixture(req *protocol.AggregateFixtureRequest) protocol.ScanSt
 			Partition:       rec.Partition,
 			NullValueCounts: nulls,
 			ValueCounts:     vals,
+			FilePath:        rec.FilePath,
 		})
 	}
 	acc.manifestCount = req.ManifestCount
