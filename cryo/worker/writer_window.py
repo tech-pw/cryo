@@ -56,12 +56,22 @@ class LiveWriterCommitReader:
         ]
 
 
-def build_live_writer_commit_reader(*, timeout_seconds: float) -> LiveWriterCommitReader:
+def build_live_writer_commit_reader(
+    *, timeout_seconds: float, metadata_cache_seconds: float = 5.0
+) -> LiveWriterCommitReader:
+    """``metadata_cache_seconds`` (#600): a chunked rewrite checks the gate before every
+    statement, often a few seconds apart on the same table. Caching the load_table() this
+    reader does for that -- and only this -- caller is safe because the watcher's own probe
+    (built separately in cryo.events.service) is a different instance with caching off."""
     from cryo.db.session import SessionLocal
     from cryo.events.service import LiveCatalogSnapshotProbe
 
     return LiveWriterCommitReader(
-        LiveCatalogSnapshotProbe(SessionLocal, timeout_seconds=timeout_seconds)
+        LiveCatalogSnapshotProbe(
+            SessionLocal,
+            timeout_seconds=timeout_seconds,
+            metadata_cache_seconds=metadata_cache_seconds,
+        )
     )
 
 

@@ -237,6 +237,15 @@ class Settings(BaseSettings):
         gt=0,
         description="Timeout for the writer-window catalog read; on timeout the rewrite runs.",
     )
+    worker_writer_window_metadata_cache_seconds: float = Field(
+        default=5.0,
+        ge=0,
+        description=(
+            "How long the writer-window gate's catalog read (load_table) is cached per table, "
+            "so a chunked rewrite checking the gate before every statement shares one read "
+            "instead of issuing a fresh one each time (#600). 0 disables caching."
+        ),
+    )
     worker_writer_window_max_holds: int = Field(
         default=12,
         ge=1,

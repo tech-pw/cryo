@@ -32,6 +32,7 @@ from cryo.events.snapshots import (
 )
 from cryo.events.watcher import TableCommitted, TableCommitWatcher
 from cryo.infra.wiring import RuntimeWiring, build_runtime_wiring
+from cryo.observability.metrics import writer_window_metadata_cache_total
 from cryo.scanner.incremental import CommitDelta, apply_commit_delta
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,17 @@ class LiveCatalogSnapshotProbe:
     its summary, so no manifest or data file is read. Before #77 the probe read the snapshot
     id from Cryo's own last scan (``TableStats.raw``), so the watcher only ever noticed
     commits the scanner had already seen.
+
+    ``metadata_cache_seconds`` (#600, default 0 = off): the worker's writer-window gate calls
+    ``snapshot_commits`` before every data-rewrite statement in a chunked run, which can mean
+    many ``load_table`` calls against the same table a few seconds apart;
+    ``build_live_writer_commit_reader`` turns this on for that one caller. The commit watcher's
+    probe leaves it off -- its whole job is to notice a fresh commit on its own poll cadence
+    (``TableCommitWatcher.poll_interval_seconds``, default 5s), and caching on the same
+    timescale would delay that by up to a cycle for no benefit, since each poll already visits
+    a different table most of the time. A commit landing inside the writer-window gate's cache
+    window is still caught by the next check once it expires, and the gate already fails open
+    on a stale/unreachable catalog.
     """
 
     def __init__(
@@ -68,14 +80,17 @@ class LiveCatalogSnapshotProbe:
         timeout_seconds: float = 10.0,
         max_commits: int = DEFAULT_MAX_COMMITS_PER_OBSERVATION,
         executor: ThreadPoolExecutor | None = None,
+        metadata_cache_seconds: float = 0.0,
     ) -> None:
         self._session_factory = session_factory
         self._catalog_factory = catalog_factory
         self._timeout_seconds = timeout_seconds
         self._max_commits = max_commits
         self._executor = executor
+        self._metadata_cache_seconds = metadata_cache_seconds
         self._targets: dict[str, WatchTarget] = {}
         self._catalogs: dict[str, Any] = {}
+        self._metadata_cache: dict[str, tuple[float, Any]] = {}
 
     def set_targets(self, targets: Iterable[WatchTarget]) -> None:
         self._targets = {target.table_ref: target for target in targets}
@@ -121,6 +136,13 @@ class LiveCatalogSnapshotProbe:
         return sorted(commits, key=lambda commit: commit.timestamp_ms or 0)
 
     def _load_metadata(self, target: WatchTarget) -> Any:
+        if self._metadata_cache_seconds > 0:
+            cached = self._metadata_cache.get(target.table_ref)
+            if cached is not None and time.monotonic() - cached[0] < self._metadata_cache_seconds:
+                writer_window_metadata_cache_total.labels(result="hit").inc()
+                return cached[1]
+            writer_window_metadata_cache_total.labels(result="miss").inc()
+
         catalog = self._catalog(target.source_id)
 
         def _read() -> Any:
@@ -132,7 +154,7 @@ class LiveCatalogSnapshotProbe:
 
         try:
             future = self._pool().submit(_read)
-            return future.result(timeout=self._timeout_seconds)
+            metadata = future.result(timeout=self._timeout_seconds)
         except FuturesTimeoutError as exc:
             raise TimeoutError(
                 f"load_table({target.schema_name}.{target.table_name}) exceeded "
@@ -142,6 +164,9 @@ class LiveCatalogSnapshotProbe:
             # A broken client (expired token, closed Thrift transport) is rebuilt next time.
             self._catalogs.pop(target.source_id, None)
             raise
+        if self._metadata_cache_seconds > 0:
+            self._metadata_cache[target.table_ref] = (time.monotonic(), metadata)
+        return metadata
 
     def _catalog(self, source_id: str) -> Any:
         catalog = self._catalogs.get(source_id)

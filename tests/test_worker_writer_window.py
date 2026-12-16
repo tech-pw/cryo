@@ -72,6 +72,9 @@ def test_a_rewrite_starts_in_the_quiet_gap_after_a_writer_commit() -> None:
 
 
 def test_a_writer_with_no_gap_skips_the_rewrite_but_not_the_rest_of_the_plan() -> None:
+    """The gate working as designed is not a job failure (#600): expire_snapshots
+    succeeded and optimize was correctly deferred, so the job is SUCCEEDED, and the
+    skip detail lives on the per-step audit record, not in the job's error field."""
     reader = _Reader(_writer(every_min=15, last_ago_ms=3 * MIN, runs=40))
 
     result, engine, store, _locks = _run(reader, params={"retention_days": 0})
@@ -80,8 +83,8 @@ def test_a_writer_with_no_gap_skips_the_rewrite_but_not_the_rest_of_the_plan() -
     skipped = [r for r in store.audit if r.action is OperationType.OPTIMIZE]
     assert [r.status for r in skipped] == ["SKIPPED"]
     assert (skipped[0].detail or "").startswith(WRITER_WINDOW_MARKER)
-    assert result.status is JobStatus.PARTIAL
-    assert (result.error or "").startswith("optimize: writer_window: writer commits every ~15 min")
+    assert result.status is JobStatus.SUCCEEDED
+    assert result.error is None
 
 
 def test_an_unreadable_catalog_fails_open() -> None:
@@ -179,7 +182,10 @@ def test_past_the_hold_limit_the_rewrite_is_skipped_not_deferred() -> None:
     ).process_next()
 
     assert result is not None
-    assert result.status is JobStatus.PARTIAL
+    # Giving up after the hold limit is still the gate working as designed (#600): the
+    # rewrite is skipped, not failed, and expire_snapshots succeeded.
+    assert result.status is JobStatus.SUCCEEDED
+    assert result.error is None
     assert OperationType.OPTIMIZE not in _executed(engine)
     assert OperationType.EXPIRE_SNAPSHOTS in _executed(engine)
     skipped = [r for r in store.audit if r.status == "SKIPPED"]

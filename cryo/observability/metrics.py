@@ -208,6 +208,14 @@ worker_writer_window_total = Counter(
     ["verdict"],  # verdict: untracked, open, hold, no_window, probe_failed
 )
 
+writer_window_metadata_cache_total = Counter(
+    "cryo_writer_window_metadata_cache_total",
+    "load_table() calls made for the writer-window gate's snapshot read, by cache result. "
+    "A large chunked run checks the gate before every statement; the short-TTL cache (#600) "
+    "means most of those share one catalog read instead of issuing a fresh load_table.",
+    ["result"],  # result: hit, miss
+)
+
 worker_job_duration_seconds = Histogram(
     "cryo_worker_job_duration_seconds",
     "Duration of worker job execution",
