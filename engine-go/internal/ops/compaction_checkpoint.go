@@ -214,7 +214,7 @@ func commitCheckpointGroup(
 	progress.Phase("rewrite_data_files", "read_write_started", 0, 0,
 		uint64(len(group.Tasks)), uint64(groupCompressedBytes(group)))
 
-	gr, err := table.ExecuteCompactionGroup(ctx, stageTbl, group, rewriteOpts.GroupOptions...)
+	gr, err := executeCompactionGroupWithRetry(ctx, stageTbl, group, rewriteOpts.GroupOptions...)
 	if err != nil {
 		return zero, fmt.Errorf("rewrite_data_files group: %w", err)
 	}

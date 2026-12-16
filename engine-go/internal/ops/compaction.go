@@ -231,7 +231,7 @@ func executeRewriteOnce(
 		}
 		progress.Phase("rewrite_data_files", "read_write_started", i, len(groups),
 			uint64(len(group.Tasks)), uint64(groupCompressedBytes(group)))
-		gr, execErr := table.ExecuteCompactionGroup(ctx, stageTbl, group, groupOpts...)
+		gr, execErr := executeCompactionGroupWithRetry(ctx, stageTbl, group, groupOpts...)
 		if execErr != nil {
 			return zero, fmt.Errorf("rewrite_data_files: %w", execErr)
 		}
