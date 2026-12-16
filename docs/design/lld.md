@@ -672,6 +672,15 @@ Explorer-only storage fields (not usable in preset rules) come from `table_cost`
 They are sortable on `GET /tables`, and `bucket` is a `GET /tables/group-by` field.
 
 ### 6.3 OPTIMIZE planning algorithm (ported from `_partition_aware_optimize`)
+
+Before any of the below: `optimize_min_interval_hours` (default 0, off) skips OPTIMIZE when
+less than that many hours have passed since the table's last successful OPTIMIZE
+(`hours_since_last_optimize`, populated by `_hours_since_last_optimize` for both the
+single-table and scheduled paths). It does not apply when `delete_ratio_trigger` fires --
+same reasoning as that trigger bypassing `min_small_files` itself: a high delete ratio needs
+cleanup promptly, not on a schedule. Added because a preset's `min_small_files` can be low
+enough (the seeded default preset uses 10) that ordinary daily file churn crosses it with
+nothing meaningfully new to compact since the previous run (#617).
 ```
 load partition_col, transform, table_small_files, table_total_size_gb, partitions
 detect transform: suffix (_day/_month/_year) or $partitions introspection for date/timestamp

@@ -201,6 +201,9 @@ def validate_params(params: Mapping[str, object]) -> list[str]:
         # min_small_files when absent, so omitting it is a no-op.
         "min_partition_small_files",
         "delete_ratio_trigger",
+        # 0 (default) disables: a floor on how soon after a successful optimize the table
+        # can be selected again, independent of min_small_files (#617).
+        "optimize_min_interval_hours",
         "partition_write_idle_hours",
         # 0 = unlimited (bytes-only split); positive = optional soft file ceiling.
         "max_files_per_group",
