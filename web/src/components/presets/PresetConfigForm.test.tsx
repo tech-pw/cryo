@@ -185,6 +185,47 @@ describe("PresetConfigForm", () => {
     expect(await screen.findByText("Elsewhere page")).toBeInTheDocument();
   });
 
+  /** `history.length` only grows across pushState calls in a session and is never reduced
+   * by `history.back()` (which just moves the current index, doesn't truncate), so it
+   * can't verify the pop/arm cycle. The guard's own marker on `history.state` can. */
+  const isGuardArmed = () =>
+    (window.history.state as Record<string, unknown> | null)?.__cryoUnsavedGuard === true;
+
+  it("guards the browser Back button while dirty (#601)", async () => {
+    // The hook pushes/pops on the real window.history, independent of MemoryRouter's own
+    // navigation stack, so the Back/Forward path is exercised the same way a real browser
+    // would fire popstate. A mark can already be present from an earlier test in this file
+    // that also armed the guard and -- correctly, see the hook's doc comment -- left its
+    // duplicate entry in place rather than popping it on unmount.
+    renderForm();
+    await waitFor(() => modeRadio(/^Deep/));
+    fireEvent.click(modeRadio(/^Deep/));
+    await screen.findByRole("region", { name: "Unsaved changes" });
+    // Arming the guard pushes one duplicate entry marked as its own.
+    await waitFor(() => expect(isGuardArmed()).toBe(true));
+
+    window.history.back();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Discard unsaved changes?")).toBeInTheDocument();
+    // Back consumed the marked entry and landed on the real page, which the gate then
+    // re-marks so a second Back press (e.g. after Cancel) is caught the same way.
+    expect(isGuardArmed()).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    // Still dirty, still on the guarded page -- editing is not interrupted, and the
+    // duplicate from Cancel is still armed for the next Back.
+    await screen.findByRole("region", { name: "Unsaved changes" });
+    expect(isGuardArmed()).toBe(true);
+
+    window.history.back();
+    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    // confirmLeave's own history.back() consumes the re-armed entry, landing one entry
+    // below where the guard first armed -- the real previous page, not marked.
+    await waitFor(() => expect(isGuardArmed()).toBe(false));
+  });
+
   it("registers a beforeunload prompt only while dirty", async () => {
     const add = vi.spyOn(window, "addEventListener");
     renderForm();

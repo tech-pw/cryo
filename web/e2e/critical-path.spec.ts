@@ -157,3 +157,88 @@ test.describe("Cryo critical-path", () => {
     expect(focused).not.toBe("BODY");
   });
 });
+
+test.describe("Workflow Config: browser Back is guarded while dirty (#601)", () => {
+  test.beforeEach(async ({ request }) => {
+    // Unlike the sibling describe block above, this catches a refused connection (API
+    // not started at all) as well as a reachable-but-unhealthy response -- request.get()
+    // throws rather than resolving when :8000 isn't listening, which an un-awaited
+    // health.ok() check alone doesn't handle.
+    const reachable = await request
+      .get("http://127.0.0.1:8000/healthz")
+      .then((response) => response.ok())
+      .catch(() => false);
+    test.skip(!reachable, "API must be running on :8000 for this e2e");
+  });
+
+  test("editing a field, then pressing Back, prompts before the edit is lost", async ({
+    page,
+  }) => {
+    test.setTimeout(30_000);
+    await page.addInitScript(() => {
+      localStorage.setItem("cryo-onboarding-dismissed", "1");
+    });
+    await page.goto("/");
+    await page.getByLabel("Username").fill("e2e-back-guard");
+    await page.getByRole("radio", { name: "admin", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Home", exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+
+    await page.getByRole("link", { name: "Runs", exact: true }).first().click();
+    await expect(
+      page.getByRole("heading", { name: "Runs", exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Any workflow card works; this test only needs the Config tab of some preset, not a
+    // specific one. Skip rather than fail if the environment has none seeded.
+    const workflowLink = page
+      .getByRole("list", { name: "Workflows" })
+      .getByRole("link")
+      .first();
+    test.skip(
+      !(await workflowLink.isVisible({ timeout: 5_000 }).catch(() => false)),
+      "no workflow/preset seeded in this environment",
+    );
+    await workflowLink.click();
+
+    await page.getByRole("tab", { name: "Config", exact: true }).click();
+    const deepMode = page.getByRole("radio", { name: /^Deep/ });
+    await expect(deepMode).toBeVisible({ timeout: 10_000 });
+    const standardMode = page.getByRole("radio", { name: /^Standard/ });
+    // Pick whichever of the two isn't already selected, so the click reliably dirties
+    // the form regardless of this preset's current mode.
+    const target = (await standardMode.isChecked()) ? deepMode : standardMode;
+    await target.click();
+    await expect(
+      page.getByRole("region", { name: "Unsaved changes" }),
+    ).toBeVisible();
+
+    await page.goBack();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible({ timeout: 5_000 });
+    await expect(
+      dialog.getByText("Discard unsaved changes?"),
+    ).toBeVisible();
+
+    // Keep editing: the edit must still be there and the page must not have navigated.
+    await dialog.getByRole("button", { name: "Keep editing" }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Unsaved changes" }),
+    ).toBeVisible();
+    await expect(target).toBeChecked();
+
+    // Back again, this time discard: the browser must actually leave.
+    await page.goBack();
+    await expect(page.getByRole("alertdialog")).toBeVisible({ timeout: 5_000 });
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Discard changes" })
+      .click();
+    await expect(
+      page.getByRole("list", { name: "Workflows" }),
+    ).toBeVisible({ timeout: 10_000 });
+  });
+});
