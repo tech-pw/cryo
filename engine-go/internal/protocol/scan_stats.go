@@ -169,6 +169,12 @@ type ScanStatsResponse struct {
 	ManifestCacheHits      int                        `json:"manifest_cache_hits,omitempty"`
 	ManifestCacheMisses    int                        `json:"manifest_cache_misses,omitempty"`
 	ObjectStoreRequests    int                        `json:"object_store_requests,omitempty"`
+
+	// HasExternalFiles/ExternalFilesCount/ExternalFilesBytes: #618 -- data files registered on
+	// the table but living outside its own <location>/data/.
+	HasExternalFiles   bool  `json:"has_external_files"`
+	ExternalFilesCount int64 `json:"external_files_count"`
+	ExternalFilesBytes int64 `json:"external_files_bytes"`
 }
 
 // ScanStatsFileSizeBins matches cryo.scanner.analyze file_size_bins: 40 log-2 buckets.
@@ -226,6 +232,9 @@ type AggregateFixtureRecord struct {
 	Partition       map[string]any   `json:"partition"`
 	NullValueCounts map[string]int64 `json:"null_value_counts,omitempty"` // field_id string → count
 	ValueCounts     map[string]int64 `json:"value_counts,omitempty"`
+	// FilePath: #618 external-files detection needs the data file's own path to compare
+	// against the table's <location>/data/ prefix.
+	FilePath string `json:"file_path,omitempty"`
 }
 
 // AggregateFixtureColumn names a schema field for column-quality aggregation.

@@ -40,6 +40,7 @@ type FileRecord struct {
 	NullValueCounts     map[int]int64
 	ValueCounts         map[int]int64
 	SnapshotTimestampMs *int64
+	FilePath            string
 }
 
 // AggregateFromRecords mirrors the Python analyze loop without Iceberg I/O.
@@ -141,6 +142,7 @@ func ScanTable(ctx context.Context, tbl *table.Table, opts Options) (resp protoc
 
 	fields := partitionFields(tbl)
 	acc := newAccumulator(fields, opts)
+	acc.tableLocation = tbl.Location()
 	acc.columnDefs = columnDefsFromSchema(tbl.Schema())
 	acc.columnTypes = columnTypesFromSchema(tbl.Schema())
 	currentSpec := tbl.Spec()
@@ -632,6 +634,12 @@ type accumulator struct {
 	dataSizeBins        []int64
 	deleteSizeBins      []int64
 	unknownFileSizes    int64
+	// tableLocation, externalFiles, externalBytes: #618 -- data files registered on the table
+	// but living outside its own <location>/data/ (e.g. a Redshift UNLOAD added via
+	// add_files). See isExternalDataFile.
+	tableLocation string
+	externalFiles int64
+	externalBytes int64
 }
 
 func newAccumulator(fields []protocol.ScanStatsPartitionField, opts Options) *accumulator {
@@ -718,6 +726,10 @@ func (a *accumulator) addRecord(rec FileRecord) {
 	}
 	a.countBelowTarget(rec.SizeBytes)
 	a.addColumnStats(rec.NullValueCounts, rec.ValueCounts)
+	if a.tableLocation != "" && rec.FilePath != "" && isExternalDataFile(rec.FilePath, a.tableLocation) {
+		a.externalFiles++
+		a.externalBytes += rec.SizeBytes
+	}
 	values := map[string]any{}
 	for k, v := range rec.Partition {
 		values[k] = jsonable(v)
@@ -883,6 +895,12 @@ func (a *accumulator) addDataFile(
 	a.addColumnStats(nulls, vals)
 	a.addColumnBounds(df, nulls, vals)
 	a.addFileSample(df)
+	if a.tableLocation != "" {
+		if filePath := df.FilePath(); filePath != "" && isExternalDataFile(filePath, a.tableLocation) {
+			a.externalFiles++
+			a.externalBytes += size
+		}
+	}
 	acc := a.partitionFor(df.SpecID(), values)
 	acc.files++
 	acc.sizeBytes += size
@@ -1330,6 +1348,9 @@ func (a *accumulator) finish(schemaName, tableName string, meta *snapshotInfo) p
 			Delete:  a.deleteSizeBins,
 			Unknown: a.unknownFileSizes,
 		},
+		HasExternalFiles:   a.externalFiles > 0,
+		ExternalFilesCount: a.externalFiles,
+		ExternalFilesBytes: a.externalBytes,
 	}
 	samplePaths := make([]string, 0, len(a.fileSamples))
 	for path := range a.fileSamples {

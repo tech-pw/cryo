@@ -791,6 +791,22 @@ class TableStatsRead(OrmModel):
 
         return parse_format_version((self.raw or {}).get("format_version"))
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_external_files(self) -> bool:
+        """Whether the last scan found data files outside <location>/data/ (#618)."""
+        return bool((self.raw or {}).get("has_external_files"))
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def external_files_count(self) -> int:
+        return int((self.raw or {}).get("external_files_count") or 0)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def external_files_bytes(self) -> int:
+        return int((self.raw or {}).get("external_files_bytes") or 0)
+
 
 class TableRead(OrmModel):
     id: uuid.UUID

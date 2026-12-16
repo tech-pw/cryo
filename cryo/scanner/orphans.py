@@ -265,6 +265,29 @@ def parse_s3_location(location: str) -> tuple[str | None, str]:
     return None, ""
 
 
+def is_external_data_file(file_path: str, table_location: str) -> bool:
+    """Whether a data file's path falls outside ``<table_location>/data/`` (#618).
+
+    A table registered on files that were never written there by Iceberg -- most often a
+    Redshift UNLOAD or another external tool's output left in place and pointed to via
+    ``add_files`` -- is fragile: nothing stops a later job from deleting or moving what it
+    considers "someone else's" file, and the orphan scanner (``scan_orphans`` below) would
+    otherwise be the one doing exactly that, having no reason to think a file outside the
+    table's own ``data/`` prefix is anything but an orphan. Mirrors ``parse_s3_location``'s own
+    bucket/``data/``-prefix convention and reuses ``_normalize_s3_path`` for the same
+    scheme-equivalence reason (s3/s3a/s3n) documented there, so a file written with a
+    different scheme string than the table's own location doesn't falsely read as external.
+    Non-S3 locations (table_location with no recognized scheme) can't be evaluated this way --
+    callers should treat that as "unknown", not "external".
+    """
+    bucket, data_prefix = parse_s3_location(table_location)
+    if bucket is None:
+        return False
+    normalized_file = _normalize_s3_path(file_path)
+    expected_prefix = f"{bucket}/{data_prefix}"
+    return not normalized_file.startswith(expected_prefix)
+
+
 def _s3_client(source_config: dict[str, Any]) -> Any:
     """S3 client for this source. Config translation is shared (see locations.py); the
     boto3 call stays here so it remains this module's own patchable reference."""
