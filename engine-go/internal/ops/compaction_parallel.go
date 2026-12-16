@@ -286,7 +286,7 @@ func stageGroupsParallel(
 			progress.Phase(operation, "read_write_started", j.index, len(groups),
 				uint64(len(j.group.Tasks)), uint64(groupCompressedBytes(j.group)))
 
-			gr, err := table.ExecuteCompactionGroup(ctx, stageTbl, j.group, groupOpts...)
+			gr, err := executeCompactionGroupWithRetry(ctx, stageTbl, j.group, groupOpts...)
 			results[j.index] = stagedGroup{index: j.index, group: j.group, result: gr, err: err}
 			if err != nil {
 				setErr(fmt.Errorf("stage group %d: %w", j.index, err))
