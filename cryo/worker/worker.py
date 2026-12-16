@@ -1485,11 +1485,14 @@ class Worker:
                     error = "; ".join(
                         f"{action.value}: {detail}" for action, detail in failed_actions.items()
                     )
-                if writer_blocked and final_status is JobStatus.SUCCEEDED:
-                    final_status = JobStatus.PARTIAL if had_success else JobStatus.SKIPPED
-                    error = "; ".join(
-                        f"{action.value}: {detail}" for action, detail in writer_blocked.items()
-                    )
+                # A writer-window NO_WINDOW skip is the gate working as designed, not a
+                # failure (#600): the table's regular writer left no safe slot, so the
+                # rewrite is correctly deferred to a later run. The per-step audit record
+                # above already carries the detail ("skipped: no writer window" / hold
+                # reason); job-level error is reserved for real failures, so it is not
+                # touched here. Falling through leaves final_status SUCCEEDED, which the
+                # had_skip/had_success check just below turns into SKIPPED when nothing
+                # else ran either.
             if had_skip and not had_success and final_status is JobStatus.SUCCEEDED:
                 final_status = JobStatus.SKIPPED
             all_skips = requested_operation_skips(plan_to_dict(plan))

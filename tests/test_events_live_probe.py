@@ -306,6 +306,80 @@ def test_writer_commit_reader_lists_every_snapshot_from_the_catalog(session_fact
         reader({"schema_name": "analytics", "table_name": "events"})
 
 
+def test_writer_commit_reader_caches_the_catalog_read_briefly(session_factory: Any) -> None:
+    """#600: a chunked rewrite checks the writer-window gate before every statement, often a
+    few seconds apart on the same table. The reader built for that caller should share one
+    load_table() across calls inside the cache window, unlike the watcher's own probe."""
+    from cryo.worker.writer_window import LiveWriterCommitReader
+
+    with session_factory() as session:
+        source_id = _add_source(session)
+        table_id = _add_table(session, source_id, "events")
+        session.commit()
+    metadata = _metadata(_commit(900, None, 1, SPARK_APPEND))
+    catalog = _FakeCatalog({("analytics", "events"): metadata})
+    stats = {
+        "table_id": str(table_id),
+        "source_id": str(source_id),
+        "schema_name": "analytics",
+        "table_name": "events",
+    }
+
+    cached = LiveWriterCommitReader(
+        LiveCatalogSnapshotProbe(
+            session_factory,
+            catalog_factory=lambda _view: catalog,
+            metadata_cache_seconds=5.0,
+        )
+    )
+    cached(stats)
+    cached(stats)
+    assert catalog.loads == [("analytics", "events")]
+
+    uncached = LiveWriterCommitReader(
+        LiveCatalogSnapshotProbe(
+            session_factory,
+            catalog_factory=lambda _view: catalog,
+            metadata_cache_seconds=0,
+        )
+    )
+    uncached(stats)
+    uncached(stats)
+    assert catalog.loads == [("analytics", "events")] * 3
+
+
+def test_writer_commit_reader_cache_expires(session_factory: Any, monkeypatch: Any) -> None:
+    from cryo.worker.writer_window import LiveWriterCommitReader
+
+    with session_factory() as session:
+        source_id = _add_source(session)
+        table_id = _add_table(session, source_id, "events")
+        session.commit()
+    metadata = _metadata(_commit(900, None, 1, SPARK_APPEND))
+    catalog = _FakeCatalog({("analytics", "events"): metadata})
+    stats = {
+        "table_id": str(table_id),
+        "source_id": str(source_id),
+        "schema_name": "analytics",
+        "table_name": "events",
+    }
+    clock = {"now": 1_000.0}
+    monkeypatch.setattr("cryo.events.service.time.monotonic", lambda: clock["now"])
+
+    reader = LiveWriterCommitReader(
+        LiveCatalogSnapshotProbe(
+            session_factory,
+            catalog_factory=lambda _view: catalog,
+            metadata_cache_seconds=5.0,
+        )
+    )
+    reader(stats)
+    clock["now"] += 5.1
+    reader(stats)
+
+    assert catalog.loads == [("analytics", "events")] * 2
+
+
 def test_live_probe_rebuilds_catalog_after_a_failure(session_factory: Any) -> None:
     with session_factory() as session:
         source_id = _add_source(session)

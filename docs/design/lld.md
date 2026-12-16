@@ -1122,11 +1122,17 @@ Three places use it:
     skips chunks that already succeeded when the job comes back. Each hold writes a DEFERRED
     audit row; after `worker_writer_window_max_holds` (default 12) holds the step is treated
     as NO_WINDOW, so a writer that never leaves a gap cannot keep the job deferred forever.
-  - NO_WINDOW: that operation's statements are skipped with a SKIPPED audit row. The job ends
-    PARTIAL if anything else ran, SKIPPED if nothing did.
+  - NO_WINDOW: that operation's statements are skipped with a SKIPPED audit row. The gate
+    working as designed is not a job failure (#600): the job ends SUCCEEDED if anything else
+    ran, SKIPPED if nothing did. The job-level `error` field is left alone; the skip reason
+    lives only on the audit row.
   - A catalog read that fails or times out (`worker_writer_window_probe_timeout_seconds`) fails
     open.
-  The gate is checked again between chunks, so a multi-chunk job yields to the writer.
+  The gate is checked again between chunks, so a multi-chunk job yields to the writer. The
+  catalog read behind each check is cached per table for
+  `worker_writer_window_metadata_cache_seconds` (default 5s, 0 disables it) so a chunked job
+  checking the gate repeatedly shares one `load_table` instead of issuing a fresh one each
+  time; the commit watcher's own probe does not share this cache.
 - **Governor.** `_still_blocked_reason` keeps a `writer_window:` job deferred until its
   `retry_at`.
 

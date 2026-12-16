@@ -875,7 +875,10 @@ class WorkerRunner(DaemonRunner):
                 ),
                 writer_commit_reader=(
                     build_live_writer_commit_reader(
-                        timeout_seconds=settings.worker_writer_window_probe_timeout_seconds
+                        timeout_seconds=settings.worker_writer_window_probe_timeout_seconds,
+                        metadata_cache_seconds=(
+                            settings.worker_writer_window_metadata_cache_seconds
+                        ),
                     )
                     if settings.worker_writer_window_enabled
                     else None
