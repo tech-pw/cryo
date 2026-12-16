@@ -87,6 +87,9 @@ class SQLJobStore:
             hours_since_expire = _hours_since_last_expire_snapshots(session, table.id)
             if hours_since_expire is not None:
                 stats["hours_since_last_expire_snapshots"] = hours_since_expire
+            hours_since_optimize = _hours_since_last_optimize(session, table.id)
+            if hours_since_optimize is not None:
+                stats["hours_since_last_optimize"] = hours_since_optimize
             if table.stats is not None:
                 # Its own key, not total_snapshots: feeding that here would also switch on
                 # backlog-aware retention tightening on this path, a separate change.
@@ -848,6 +851,32 @@ def _hours_since_last_expire_snapshots(session: Session, table_id: uuid.UUID) ->
             AuditLog.table_id == table_id,
             AuditLog.status.in_(("OK", "succeeded")),
             AuditLog.action == OperationType.EXPIRE_SNAPSHOTS.value,
+        )
+    )
+    if last is None:
+        return None
+    if isinstance(last, str):
+        last = datetime.fromisoformat(last)
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    return max(0.0, (datetime.now(UTC) - last).total_seconds() / 3600)
+
+
+def _hours_since_last_optimize(session: Session, table_id: uuid.UUID) -> float | None:
+    """Age of the table's last successful optimize, for the planner's minimum interval.
+
+    Same gap as _hours_since_last_expire_snapshots (#179), for the same reason: a table
+    gaining a handful of small files a day has nothing new to compact the next night, but
+    with no interval gate of its own, min_small_files is the only thing standing between
+    it and a full-table optimize every run -- and min_small_files does not apply at all
+    once delete_ratio_trigger fires, so a table with any ongoing delete activity got
+    compacted every night regardless of how little had actually accumulated (#617).
+    """
+    last = session.scalar(
+        select(func.max(AuditLog.ts)).where(
+            AuditLog.table_id == table_id,
+            AuditLog.status.in_(("OK", "succeeded")),
+            AuditLog.action == OperationType.OPTIMIZE.value,
         )
     )
     if last is None:

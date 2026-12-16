@@ -339,6 +339,16 @@ def _optimize_operations(
             f"Planned optimize due to delete_file_pct {delete_file_pct}% "
             f">= delete_ratio_trigger {delete_ratio_trigger}%."
         )
+    if not delete_triggered:
+        # Never applies when delete_triggered, for either reason execution could have
+        # reached here: few small files but an urgent delete ratio (just planned above),
+        # or plenty of small files and an urgent delete ratio -- a high delete ratio needs
+        # cleanup promptly, not on a schedule, same as min_small_files itself being
+        # bypassed for that case (#617).
+        interval_skip = _optimize_interval_skip_note(stats, params)
+        if interval_skip is not None:
+            notes.append(interval_skip)
+            return []
 
     if not fields or all(field.transform is PartitionTransform.UNPARTITIONED for field in fields):
         if total_size_gb is not None and total_size_gb <= chunk_size_gb:
@@ -1312,6 +1322,34 @@ def _expire_params(
         out["protected_snapshot_ids"] = sorted(set(int(s) for s in protected_snapshot_ids))
     _copy_delete_parallelism(params, out)
     return out
+
+
+def _optimize_interval_skip_note(
+    stats: Mapping[str, Any],
+    params: Mapping[str, Any],
+) -> str | None:
+    """Why optimize is left out of this plan on a minimum-interval basis, or None to plan it.
+
+    Separate from min_small_files: a table whose preset sets a low min_small_files (the
+    seeded default preset uses 10, not this module's 128 fallback) can cross that bar from
+    ordinary daily file churn with nothing meaningfully new to compact since the last run --
+    one production table received exactly one new data file a day and was fully compacted
+    seven nights running (#617), each run re-rewriting data the previous night had already
+    rewritten. Off by default (0): this is an operator lever, not a behavior change forced
+    on every preset, since a table that genuinely needs nightly compaction must keep getting
+    it. Does not apply when delete_ratio_trigger fires -- a high delete ratio needs cleanup
+    promptly, not on a schedule, same as min_small_files being bypassed for the same case.
+    """
+    hours_since = stats.get("hours_since_last_optimize")
+    if hours_since is None:
+        return None
+    min_hours = float(params.get("optimize_min_interval_hours", 0) or 0)
+    if min_hours <= 0 or float(hours_since) >= min_hours:
+        return None
+    return (
+        f"Skipped optimize: last successful optimize {float(hours_since):.1f}h ago, "
+        f"inside the {min_hours:g}h minimum interval (optimize_min_interval_hours)."
+    )
 
 
 def _expire_interval_skip_note(

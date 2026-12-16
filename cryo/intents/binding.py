@@ -16,6 +16,7 @@ from cryo.db.models import Destination, MaintenanceIntent, MaintenanceJob, Table
 from cryo.db.repositories.intents import bind_intent
 from cryo.db.repositories.job_store import (
     _destination_config,
+    _hours_since_last_optimize,
     _job_record,
     _latest_partitions,
     _stats_dict,
@@ -85,6 +86,13 @@ def build_and_bind_job_intent(
             params={**dict(job_record.params), "requested_operations": list(requested)},
         )
     stats = {**_stats_dict(job.table), **orphan_cadence_stats(session, job.table_id)}
+    # #617: without this, a scheduled run has no signal for how recently the table was
+    # last compacted, so min_small_files (bypassed entirely once delete_ratio_trigger
+    # fires) was the only thing standing between a table gaining a handful of small
+    # files a day and a full-table optimize every single night.
+    hours_since_optimize = _hours_since_last_optimize(session, job.table_id)
+    if hours_since_optimize is not None:
+        stats["hours_since_last_optimize"] = hours_since_optimize
     partitions = _latest_partitions(session, job.table_id)
     protected_snapshots = sorted(
         ProtectedSnapshotRepository(session).list_snapshot_ids(job.table_id)

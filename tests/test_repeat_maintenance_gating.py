@@ -330,6 +330,141 @@ def test_table_data_reports_hours_since_the_last_successful_expiry(
     assert 3.9 < stats["hours_since_last_expire_snapshots"] < 4.1
 
 
+# --- #617 ---------------------------------------------------------------------------------
+# A table gaining one small file a day crossed the seeded default preset's low
+# min_small_files (10, not this module's 128 fallback) every night with nothing
+# meaningfully new to compact since the previous run.
+
+
+def _optimize_stats(**extra: Any) -> dict[str, Any]:
+    # 20 small files clears a min_small_files=10 gate (the seeded default preset's
+    # value) so these tests isolate the new interval gate from that one. total_size_gb
+    # is within the default chunk_size_gb (100) so an un-gated table takes the
+    # unpartitioned full-table-optimize path rather than being skipped as unknown-size.
+    return {
+        "schema_name": "demo",
+        "table_name": "events",
+        "small_files_count": 20,
+        "total_size_gb": 10.0,
+        **extra,
+    }
+
+
+def test_optimize_is_skipped_inside_the_minimum_interval() -> None:
+    plan = build_plan(
+        _optimize_stats(hours_since_last_optimize=3.0),
+        [],
+        Mode.STANDARD,
+        {"min_small_files": 10, "optimize_min_interval_hours": 20},
+    )
+
+    assert OperationType.OPTIMIZE not in _ops(plan)
+    assert any("Skipped optimize" in note and "minimum interval" in note for note in plan.notes)
+
+
+def test_optimize_runs_once_the_interval_has_passed() -> None:
+    plan = build_plan(
+        _optimize_stats(hours_since_last_optimize=30.0),
+        [],
+        Mode.STANDARD,
+        {"min_small_files": 10, "optimize_min_interval_hours": 20},
+    )
+
+    assert OperationType.OPTIMIZE in _ops(plan)
+
+
+def test_optimize_interval_is_off_by_default() -> None:
+    """The gate is an operator lever (#617), not a behavior change forced on every
+    preset: a table with real small-file debt every night must keep getting compacted
+    every night unless the operator opts into a floor."""
+    plan = build_plan(
+        _optimize_stats(hours_since_last_optimize=0.1),
+        [],
+        Mode.STANDARD,
+        {"min_small_files": 10},
+    )
+
+    assert OperationType.OPTIMIZE in _ops(plan)
+
+
+def test_optimize_without_history_or_with_interval_zero_runs() -> None:
+    assert OperationType.OPTIMIZE in _ops(
+        build_plan(_optimize_stats(), [], Mode.STANDARD, {"min_small_files": 10})
+    )
+    assert OperationType.OPTIMIZE in _ops(
+        build_plan(
+            _optimize_stats(hours_since_last_optimize=0.1),
+            [],
+            Mode.STANDARD,
+            {"min_small_files": 10, "optimize_min_interval_hours": 0},
+        )
+    )
+
+
+def test_optimize_interval_does_not_apply_when_delete_ratio_triggers() -> None:
+    """A high delete ratio needs cleanup promptly, not on a schedule -- same as
+    min_small_files itself being bypassed for this case (just above, #617). Covers both
+    ways delete_triggered can be true: few small files (the bypass's original case) and,
+    here, plenty of small files -- the interval gate must not apply to either."""
+    stats = _optimize_stats(hours_since_last_optimize=0.1, delete_file_pct=90.0)
+
+    plan = build_plan(
+        stats,
+        [],
+        Mode.STANDARD,
+        {
+            "min_small_files": 10,
+            "optimize_min_interval_hours": 20,
+            "delete_ratio_trigger": 50,
+        },
+    )
+
+    assert OperationType.OPTIMIZE in _ops(plan)
+    assert not any("minimum interval" in note for note in plan.notes)
+
+    few_files_plan = build_plan(
+        {**stats, "small_files_count": 1},
+        [],
+        Mode.STANDARD,
+        {
+            "min_small_files": 10,
+            "optimize_min_interval_hours": 20,
+            "delete_ratio_trigger": 50,
+        },
+    )
+
+    assert OperationType.OPTIMIZE in _ops(few_files_plan)
+    assert any("delete_ratio_trigger" in note for note in few_files_plan.notes)
+    assert not any("minimum interval" in note for note in few_files_plan.notes)
+
+
+def test_table_data_reports_hours_since_the_last_successful_optimize(
+    session, session_factory
+) -> None:
+    table = _source_table(session)
+    session.add(
+        AuditLog(
+            ts=datetime.now(UTC) - timedelta(hours=6),
+            table_id=table.id,
+            action="optimize",
+            status="OK",
+        )
+    )
+    session.add(
+        AuditLog(
+            ts=datetime.now(UTC) - timedelta(minutes=5),
+            table_id=table.id,
+            action="optimize",
+            status="FAILED",
+        )
+    )
+    session.commit()
+
+    stats = SQLJobStore(session_factory).get_table_data(str(table.id)).stats
+
+    assert 5.9 < stats["hours_since_last_optimize"] < 6.1
+
+
 # --- #434 ---------------------------------------------------------------------------------
 
 
